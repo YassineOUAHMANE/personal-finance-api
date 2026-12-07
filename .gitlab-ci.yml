@@ -1,0 +1,135 @@
+image: node:24
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # Merges into develop, for the mutation tests
+    - if: $CI_COMMIT_BRANCH == "develop"
+    # Merges into main: semantic-release publishes a new version
+    - if: $CI_COMMIT_BRANCH == "main"
+
+stages:
+  - lint
+  - test
+  - quality
+  - release
+
+lint:
+  stage: lint
+  script:
+    - npm ci
+    - npm run lint
+
+audit:
+  stage: lint
+  script:
+    - npm audit --audit-level=high
+
+# MRs are not squashed, so semantic-release reads every commit of the branch: check the
+# title and each commit (merge commits are skipped). Only MRs into develop: the release MR
+# into main carries commits from before commitlint.
+commitlint:
+  stage: lint
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
+  variables:
+    # Full history
+    GIT_DEPTH: '0'
+  script:
+    - npm ci
+    - 'echo "${CI_MERGE_REQUEST_TITLE#Draft: }" | npx commitlint'
+    - npx commitlint --from "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --to "$CI_COMMIT_SHA"
+
+test:
+  stage: test
+  services:
+    - postgres:17-alpine
+  variables:
+    POSTGRES_DB: finance
+    POSTGRES_USER: postgres
+    POSTGRES_PASSWORD: postgres
+    DATABASE_URL: postgres://postgres:postgres@postgres:5432/finance
+  script:
+    - npm ci
+    - npm run migrate
+    - npm run report
+  artifacts:
+    paths:
+      - coverage/
+
+# Fails when the mutation score is below 60 % (stryker.config.js).
+mutation:
+  stage: test
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+  services:
+    - postgres:17-alpine
+  variables:
+    POSTGRES_DB: finance
+    POSTGRES_USER: postgres
+    POSTGRES_PASSWORD: postgres
+    DATABASE_URL: postgres://postgres:postgres@postgres:5432/finance
+  script:
+    - npm ci
+    - npm run migrate
+    - npm run mutation
+  artifacts:
+    when: always
+    paths:
+      - reports/mutation/
+
+# SONAR_HOST_URL and SONAR_TOKEN come from the project's CI/CD variables
+sonar:
+  stage: quality
+  image:
+    name: sonarsource/sonar-scanner-cli:11
+    entrypoint: ['']
+  needs: [test]
+  variables:
+    SONAR_USER_HOME: ${CI_PROJECT_DIR}/.sonar
+    GIT_DEPTH: '0'
+  cache:
+    key: sonar
+    paths:
+      - .sonar/cache
+  script:
+    - sonar-scanner -Dsonar.qualitygate.wait=true
+
+# Computes the version from the commits since the last tag, commits package.json and
+# CHANGELOG.md to main, tags vX.Y.Z and publishes the npm package.
+# GITLAB_TOKEN (CI/CD variable): project access token allowed to push to main.
+release:
+  stage: release
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  variables:
+    NPM_TOKEN: ${CI_JOB_TOKEN}
+  script:
+    - npm ci
+    - NPM_CONFIG_REGISTRY="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/npm/" npx semantic-release
+    # Passes the new version to docker-image
+    - echo "VERSION=$(git tag --points-at HEAD | sed 's/^v//')" > release.env
+  artifacts:
+    reports:
+      dotenv: release.env
+
+# The image is kept as a job artifact
+docker-image:
+  stage: release
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  needs: [release]
+  image: docker:29-cli
+  services:
+    - name: docker:29-dind
+      command: ['--tls=false']
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ''
+  script:
+    - '[ -n "$VERSION" ] || { echo "Nothing was released, so no image"; exit 0; }'
+    - docker build -t "personal-finance-api:$VERSION" .
+    - docker save "personal-finance-api:$VERSION" | gzip > personal-finance-api.tar.gz
+  artifacts:
+    paths:
+      - personal-finance-api.tar.gz

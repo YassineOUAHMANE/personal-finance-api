@@ -1,0 +1,3 @@
+{
+  "node-option": ["env-file-if-exists=.env"]
+}

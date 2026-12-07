@@ -1,0 +1,900 @@
+openapi: 3.0.2
+info:
+  title: Personal Finance API
+  version: 1.0.0
+  description: >-
+    Each user tracks their own incomes and expenses, sorted into categories,
+    with one currency and one balance. A monthly limit on an expense category
+    works as a budget.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Local server
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Create an account
+      description: Answers 409 when the email is already registered.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterInput'
+      responses:
+        '201':
+          description: Account created
+          headers:
+            Location:
+              description: URI of the new account
+              schema:
+                type: string
+                example: /api/v1/me
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in
+      description: >-
+        Returns an access token and sets the refresh token cookie. Answers 401
+        when the email or the password is wrong.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginInput'
+      responses:
+        '200':
+          description: Logged in
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetRefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessToken'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Get a new access token
+      description: >-
+        Uses the refresh token cookie and renews it. Answers 401 when the
+        cookie is missing, expired or invalid, or when its user no longer
+        exists.
+      security:
+        - refreshCookie: []
+      responses:
+        '200':
+          description: New access token
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetRefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessToken'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Log out
+      description: >-
+        Clears the refresh token cookie. Needs no token, and answers 204 even
+        when no cookie is sent.
+      security: []
+      responses:
+        '204':
+          description: Logged out
+          headers:
+            Set-Cookie:
+              description: The refresh token cookie, already expired
+              schema:
+                type: string
+                example: refreshToken=; Path=/api/v1/auth; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Strict
+
+  /me:
+    get:
+      tags: [Me]
+      summary: Read my profile and balance
+      responses:
+        '200':
+          description: My profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [Me]
+      summary: Set my starting balance
+      description: The currency cannot be changed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MePatch'
+      responses:
+        '204':
+          description: Starting balance updated
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    delete:
+      tags: [Me]
+      summary: Delete my account and all my data
+      responses:
+        '204':
+          description: Account deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /categories:
+    get:
+      tags: [Categories]
+      summary: List my categories
+      description: Sorted by name.
+      parameters:
+        - $ref: '#/components/parameters/pageParam'
+        - $ref: '#/components/parameters/limitParam'
+      responses:
+        '200':
+          description: One page of categories
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Categories]
+      summary: Create a category
+      description: >-
+        Answers 409 when the name is already used, and 422 when a monthly
+        limit is set on an income category.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryInput'
+      responses:
+        '201':
+          description: Category created
+          headers:
+            Location:
+              description: URI of the new category
+              schema:
+                type: string
+                example: /api/v1/categories/11111111-1111-1111-1111-111111111111
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /categories/{id}:
+    parameters:
+      - $ref: '#/components/parameters/idParam'
+    patch:
+      tags: [Categories]
+      summary: Rename a category or change its monthly limit
+      description: >-
+        The kind cannot be changed, and a `null` monthly limit removes the
+        limit. Answers 409 when the new name is already used, and 422 when a
+        monthly limit is set on an income category.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryPatch'
+      responses:
+        '204':
+          description: Category updated
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    delete:
+      tags: [Categories]
+      summary: Delete a category
+      description: Answers 409 while transactions still use the category.
+      responses:
+        '204':
+          description: Category deleted
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /transactions:
+    get:
+      tags: [Transactions]
+      summary: List my transactions
+      description: Newest first.
+      parameters:
+        - name: from
+          in: query
+          description: Only transactions on or after this date
+          schema:
+            $ref: '#/components/schemas/Date'
+        - name: to
+          in: query
+          description: Only transactions on or before this date
+          schema:
+            $ref: '#/components/schemas/Date'
+        - name: type
+          in: query
+          description: Only incomes or only expenses
+          schema:
+            $ref: '#/components/schemas/Kind'
+        - name: categoryId
+          in: query
+          description: Only transactions of this category
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/pageParam'
+        - $ref: '#/components/parameters/limitParam'
+      responses:
+        '200':
+          description: One page of transactions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Transactions]
+      summary: Record an income or an expense
+      description: Answers 404 when the category does not exist.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransactionInput'
+      responses:
+        '201':
+          description: Transaction created
+          headers:
+            Location:
+              description: URI of the new transaction
+              schema:
+                type: string
+                example: /api/v1/transactions/22222222-2222-2222-2222-222222222222
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /transactions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/idParam'
+    get:
+      tags: [Transactions]
+      summary: Read a transaction
+      responses:
+        '200':
+          description: The transaction
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Transactions]
+      summary: Update a transaction
+      description: Answers 404 when the transaction or the new category does not exist.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransactionPatch'
+      responses:
+        '204':
+          description: Transaction updated
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Transactions]
+      summary: Delete a transaction
+      responses:
+        '204':
+          description: Transaction deleted
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /stats/by-category:
+    get:
+      tags: [Statistics]
+      summary: Spending per expense category for a month
+      description: Every expense category, including those with nothing spent.
+      parameters:
+        - name: month
+          in: query
+          required: true
+          description: The month, as YYYY-MM
+          schema:
+            type: string
+            pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+            example: '2026-10'
+      responses:
+        '200':
+          description: Spending of the month
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CategorySpending'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /stats/monthly:
+    get:
+      tags: [Statistics]
+      summary: Income, expenses and net savings per month
+      description: >-
+        One entry per month for the last `months` months, the current month
+        included, from the oldest to the newest. A month without any
+        transaction is returned with zeros.
+      parameters:
+        - name: months
+          in: query
+          description: How many months to return, counting back from the current one
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 60
+            default: 6
+      responses:
+        '200':
+          description: Statistics of each month
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MonthlyStatistics'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /health:
+    get:
+      tags: [System]
+      summary: Check that the server and its database are up
+      security: []
+      responses:
+        '200':
+          description: Server and database are up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+        '503':
+          description: The database cannot be reached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                status: 503
+                message: Database unavailable
+
+  /docs:
+    get:
+      tags: [System]
+      summary: Read this documentation in a browser
+      security: []
+      responses:
+        '200':
+          description: HTML page of this documentation
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /openapi.json:
+    get:
+      tags: [System]
+      summary: Download this OpenAPI document
+      security: []
+      responses:
+        '200':
+          description: This OpenAPI document, as JSON
+          content:
+            application/json:
+              schema:
+                type: object
+
+components:
+  securitySchemes:
+    bearerAuth:
+      description: Access token from login or refresh, valid 1 hour
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    refreshCookie:
+      description: Refresh token cookie set by login, valid 7 days
+      type: apiKey
+      in: cookie
+      name: refreshToken
+
+  parameters:
+    idParam:
+      name: id
+      in: path
+      required: true
+      description: Id of the resource
+      schema:
+        type: string
+        format: uuid
+    pageParam:
+      name: page
+      in: query
+      description: The page to return
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    limitParam:
+      name: limit
+      in: query
+      description: Max number of items to return
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  headers:
+    SetRefreshCookie:
+      description: >-
+        The refresh token cookie, valid 7 days and sent back only to
+        `/api/v1/auth`
+      schema:
+        type: string
+        example: refreshToken=abc123; Path=/api/v1/auth; Max-Age=604800; HttpOnly; Secure; SameSite=Strict
+
+  responses:
+    BadRequest:
+      description: Invalid input; `errors` lists the fields at fault
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            status: 400
+            message: Invalid request
+            errors:
+              - field: amount
+                message: must have at most two decimal places
+    Unauthorized:
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            status: 401
+            message: Missing, expired or invalid token
+    NotFound:
+      description: The resource does not exist or belongs to another user
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            status: 404
+            message: Resource not found
+    Conflict:
+      description: Conflicts with existing data
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            status: 409
+            message: Category name already used
+    UnprocessableEntity:
+      description: Valid input that breaks a business rule
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            status: 422
+            message: Only expense categories can have a monthly limit
+    TooManyRequests:
+      description: Too many requests from this IP address
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again
+          schema:
+            type: integer
+            example: 900
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            status: 429
+            message: Too many requests, try again later
+
+  schemas:
+    Error:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: integer
+        message:
+          type: string
+        errors:
+          description: Fields at fault, only for invalid input
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+
+    Money:
+      description: Amount in the user's currency, at most two decimal places
+      type: number
+      example: 20.35
+    Amount:
+      description: >-
+        Positive amount, at most two decimal places and at most
+        9999999999.99 (the largest value of a `NUMERIC(12,2)` column)
+      type: number
+      minimum: 0.01
+      maximum: 9999999999.99
+      example: 20.35
+    MonthlyLimit:
+      description: >-
+        Monthly budget of an expense category, at most two decimal places;
+        `null` when there is none
+      type: number
+      nullable: true
+      minimum: 0.01
+      maximum: 9999999999.99
+      example: 300
+    Date:
+      type: string
+      format: date
+      example: '2026-10-05'
+    Currency:
+      description: ISO 4217 code, chosen at registration and fixed afterwards
+      type: string
+      pattern: '^[A-Z]{3}$'
+      default: EUR
+    Kind:
+      type: string
+      enum: [expense, income]
+
+    RegisterInput:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          example: yassine@example.com
+        password:
+          description: At least 10 characters and at most 72 bytes
+          type: string
+          minLength: 10
+          maxLength: 72
+          example: password123
+        currency:
+          $ref: '#/components/schemas/Currency'
+    LoginInput:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          example: yassine@example.com
+        password:
+          description: At most 72 bytes
+          type: string
+          maxLength: 72
+          example: password123
+    AccessToken:
+      type: object
+      required: [accessToken]
+      properties:
+        accessToken:
+          description: 'JWT to send as `Authorization: Bearer <token>`'
+          type: string
+
+    User:
+      description: >-
+        `currentBalance` is the starting balance plus incomes minus expenses.
+      type: object
+      required: [email, currency, startingBalance, currentBalance, createdAt]
+      properties:
+        email:
+          type: string
+          format: email
+          example: yassine@example.com
+        currency:
+          $ref: '#/components/schemas/Currency'
+        startingBalance:
+          $ref: '#/components/schemas/Money'
+        currentBalance:
+          $ref: '#/components/schemas/Money'
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-10-01T09:30:00Z'
+    MePatch:
+      type: object
+      additionalProperties: false
+      required: [startingBalance]
+      properties:
+        startingBalance:
+          description: >-
+            Amount in the user's currency, at most two decimal places, from
+            -9999999999.99 to 9999999999.99 (what a `NUMERIC(12,2)` column
+            can hold)
+          type: number
+          minimum: -9999999999.99
+          maximum: 9999999999.99
+          example: 20.35
+
+    CategoryName:
+      description: Unique per user
+      type: string
+      minLength: 1
+      maxLength: 50
+      example: Food
+    Category:
+      type: object
+      required: [id, name, kind, monthlyLimit]
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 11111111-1111-1111-1111-111111111111
+        name:
+          $ref: '#/components/schemas/CategoryName'
+        kind:
+          $ref: '#/components/schemas/Kind'
+        monthlyLimit:
+          $ref: '#/components/schemas/MonthlyLimit'
+    CategoryInput:
+      type: object
+      additionalProperties: false
+      required: [name, kind]
+      properties:
+        name:
+          $ref: '#/components/schemas/CategoryName'
+        kind:
+          $ref: '#/components/schemas/Kind'
+        monthlyLimit:
+          $ref: '#/components/schemas/MonthlyLimit'
+    CategoryPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          $ref: '#/components/schemas/CategoryName'
+        monthlyLimit:
+          $ref: '#/components/schemas/MonthlyLimit'
+    CategoryList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+        total:
+          description: Number of categories across all pages
+          type: integer
+          example: 12
+
+    Label:
+      type: string
+      minLength: 1
+      maxLength: 100
+      example: Groceries
+    Transaction:
+      description: '`type` is the kind of the category.'
+      type: object
+      required: [id, amount, date, label, categoryId, type]
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 22222222-2222-2222-2222-222222222222
+        amount:
+          $ref: '#/components/schemas/Amount'
+        date:
+          $ref: '#/components/schemas/Date'
+        label:
+          $ref: '#/components/schemas/Label'
+        categoryId:
+          type: string
+          format: uuid
+          example: 11111111-1111-1111-1111-111111111111
+        type:
+          $ref: '#/components/schemas/Kind'
+    TransactionInput:
+      type: object
+      additionalProperties: false
+      required: [amount, date, label, categoryId]
+      properties:
+        amount:
+          $ref: '#/components/schemas/Amount'
+        date:
+          $ref: '#/components/schemas/Date'
+        label:
+          $ref: '#/components/schemas/Label'
+        categoryId:
+          type: string
+          format: uuid
+          example: 11111111-1111-1111-1111-111111111111
+    TransactionPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        amount:
+          $ref: '#/components/schemas/Amount'
+        date:
+          $ref: '#/components/schemas/Date'
+        label:
+          $ref: '#/components/schemas/Label'
+        categoryId:
+          type: string
+          format: uuid
+          example: 11111111-1111-1111-1111-111111111111
+    TransactionList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Transaction'
+        total:
+          description: Number of matching transactions across all pages
+          type: integer
+          example: 57
+
+    CategorySpending:
+      description: >-
+        `remaining` (limit minus spent, negative when over budget) and
+        `percentUsed` are present only when the category has a monthly limit.
+      type: object
+      required: [categoryId, name, spent, share]
+      properties:
+        categoryId:
+          type: string
+          format: uuid
+          example: 11111111-1111-1111-1111-111111111111
+        name:
+          $ref: '#/components/schemas/CategoryName'
+        spent:
+          $ref: '#/components/schemas/Money'
+        share:
+          description: Percentage of the month's expenses, from 0 to 100
+          type: number
+          example: 37.5
+        remaining:
+          $ref: '#/components/schemas/Money'
+        percentUsed:
+          description: Spent as a percentage of the limit; over 100 when over budget
+          type: number
+          example: 75
+
+    MonthlyStatistics:
+      description: >-
+        `income` is the sum of the month's incomes, `expenses` the sum of its
+        expenses (a positive amount) and `net` the net savings, income minus
+        expenses, negative when the month is in deficit.
+      type: object
+      required: [month, income, expenses, net]
+      properties:
+        month:
+          description: The month, as YYYY-MM
+          type: string
+          pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+          example: '2026-10'
+        income:
+          $ref: '#/components/schemas/Money'
+        expenses:
+          $ref: '#/components/schemas/Money'
+        net:
+          $ref: '#/components/schemas/Money'

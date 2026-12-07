@@ -1,0 +1,97 @@
+{
+  "name": "personal-finance-api",
+  "version": "1.0.1",
+  "description": "Personal Finance REST API",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YassineOUAHMANE/personal-finance-api.git"
+  },
+  "license": "ISC",
+  "author": "",
+  "type": "module",
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "src",
+    "openapi",
+    "migrations"
+  ],
+  "scripts": {
+    "start": "node --env-file-if-exists=.env index.js",
+    "test": "mocha",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "perf": "node --env-file-if-exists=.env scripts/perf.js",
+    "coverage": "c8 mocha",
+    "report": "c8 --reporter=html --reporter=lcov mocha",
+    "mutation": "stryker run",
+    "migrate": "node --env-file-if-exists=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up",
+    "seed": "node --env-file-if-exists=.env scripts/seed/index.js",
+    "release": "git fetch origin && git switch -C release/next origin/develop && git push -u origin release/next"
+  },
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.1.0",
+    "express-openapi-validator": "^5.6.2",
+    "http-errors": "^2.0.1",
+    "js-yaml": "^5.5.0",
+    "jsonwebtoken": "^9.0.3",
+    "morgan": "^1.12.1",
+    "node-pg-migrate": "^9.0.0",
+    "pg": "^8.23.1",
+    "swagger-ui-express": "^5.0.1"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.2.4",
+    "@eslint/js": "^10.0.1",
+    "@semantic-release/changelog": "^7.0.0",
+    "@semantic-release/git": "^11.0.1",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/mocha-runner": "^10.1.1",
+    "autocannon": "^9.0.0",
+    "c8": "^12.0.0",
+    "eslint": "^10.13.0",
+    "globals": "^17.13.0",
+    "mocha": "^11.8.0",
+    "prettier": "^3.9.10",
+    "semantic-release": "^25.0.9",
+    "supertest": "^7.3.1"
+  },
+  "overrides": {
+    "serialize-javascript": "^7.1.4"
+  },
+  "release": {
+    "plugins": [
+      "@semantic-release/commit-analyzer",
+      "@semantic-release/release-notes-generator",
+      [
+        "@semantic-release/changelog",
+        {
+          "changelogTitle": "# Changelog"
+        }
+      ],
+      "@semantic-release/npm",
+      "@semantic-release/git"
+    ]
+  },
+  "commitlint": {
+    "rules": {
+      "type-enum": [
+        2,
+        "always",
+        [
+          "feat",
+          "fix",
+          "ui",
+          "refactor",
+          "chore"
+        ]
+      ],
+      "type-empty": [
+        2,
+        "never"
+      ]
+    }
+  }
+}
